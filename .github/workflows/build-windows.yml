@@ -1,4 +1,4 @@
-name: Release Windows Tauri App
+name: Build Windows Tauri App
 
 on:
   workflow_dispatch:
@@ -7,36 +7,59 @@ on:
       - "v*"
 
 jobs:
-  release-windows:
+  build-windows:
     runs-on: windows-latest
 
     permissions:
       contents: write
 
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v5
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
-          node-version: 20
+          node-version: lts/*
           cache: npm
 
-      - name: Setup Rust
+      - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Install frontend dependencies
-        run: npm install
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ./src-tauri -> target
 
-      - name: Build and release Tauri app
+      - name: Install frontend dependencies
+        run: npm ci
+
+      # タグ push のとき:
+      # Tauri Action が build + GitHub Release作成 + asset添付までやる
+      - name: Build and upload release assets
+        if: startsWith(github.ref, 'refs/tags/')
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         with:
           tagName: ${{ github.ref_name }}
-          releaseName: "Q&A Desktop ${{ github.ref_name }}"
-          releaseBody: "Windows build for ${{ github.ref_name }}"
+          releaseName: "Q&A History App ${{ github.ref_name }}"
+          releaseBody: "Windows installer for ${{ github.ref_name }}"
           releaseDraft: false
           prerelease: false
+
+      # 手動実行のとき:
+      # 単純にビルドだけして artifact 保存用の成果物を作る
+      - name: Build app (manual run)
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        run: npm run tauri build
+
+      # どちらの場合も artifact に保存
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-bundles
+          retention-days: 14
+          path: |
+            src-tauri/target/release/bundle/**/*.msi
+            src-tauri/target/release/bundle/**/*.exe
