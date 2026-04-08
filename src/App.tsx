@@ -9,6 +9,7 @@ import ThemeToggle from "./components/ThemeToggle";
 
 import { save } from "@tauri-apps/plugin-dialog";
 import { writeTextFile } from "@tauri-apps/plugin-fs";
+import Settings from "./components/Settings";
 
 function App() {
   const [question, setQuestion] = useAtom(questionAtom);
@@ -115,6 +116,7 @@ function App() {
   return (
     <>
       <ThemeEffect />
+      <Settings />
 
       <main className="min-h-screen bg-slate-50 text-slate-900 transition-colors dark:bg-slate-950 dark:text-slate-100">
         <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">

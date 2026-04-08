@@ -4,6 +4,7 @@ use std::env;
 use std::fs;
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager};
+use tauri_plugin_store::StoreBuilder;
 
 #[derive(Serialize)]
 struct QaItem {
@@ -99,9 +100,102 @@ fn fetch_history(conn: &Connection) -> Result<Vec<QaItem>, String> {
     Ok(items)
 }
 
-async fn call_openai(question: &str) -> Result<String, String> {
-    let api_key = env::var("OPENAI_API_KEY")
-        .map_err(|_| "OPENAI_API_KEY が設定されていません".to_string())?;
+#[tauri::command]
+async fn get_api_key(app: tauri::AppHandle) -> Result<String, String> {
+    let store = StoreBuilder::new(&app, "settings.json")
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let value = store.get("api_key");
+
+    match value {
+        Some(v) => Ok(v.as_str().unwrap_or("").to_string()),
+        None => Ok("".to_string()),
+    }
+}
+
+
+#[tauri::command]
+async fn save_api_key(app: tauri::AppHandle, key: String) -> Result<(), String> {
+    let store = StoreBuilder::new(&app, "settings.json")
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    store.set("api_key".to_string(), serde_json::Value::String(key));
+    store.save().map_err(|e| e.to_string())?;
+
+    Ok(())
+}
+
+#[tauri::command]
+async fn clear_api_key(app: tauri::AppHandle) -> Result<(), String> {
+    let store = StoreBuilder::new(&app, "settings.json")
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    store.delete("api_key");
+    store.save().map_err(|e| e.to_string())?;
+
+    Ok(())
+}
+
+// async fn call_openai(question: &str) -> Result<String, String> {
+//     let api_key = env::var("OPENAI_API_KEY")
+//         .map_err(|_| "OPENAI_API_KEY が設定されていません".to_string())?;
+
+//     let client = reqwest::Client::new();
+
+//     let body = serde_json::json!({
+//         "model": "gpt-5.4-mini",
+//         "input": question
+//     });
+
+//     let response = client
+//         .post("https://api.openai.com/v1/responses")
+//         .bearer_auth(api_key)
+//         .header("Content-Type", "application/json")
+//         .json(&body)
+//         .send()
+//         .await
+//         .map_err(|e| format!("OpenAI API リクエスト失敗: {e}"))?;
+
+//     if !response.status().is_success() {
+//         let status = response.status();
+//         let text = response.text().await.unwrap_or_else(|_| "".to_string());
+//         return Err(format!("OpenAI API エラー: {status} / {text}"));
+//     }
+
+//     let data: ResponsesApiResponse = response
+//         .json()
+//         .await
+//         .map_err(|e| format!("OpenAI API レスポンス解析失敗: {e}"))?;
+
+//     for item in data.output {
+//         if item.item_type == "message" {
+//             if let Some(contents) = item.content {
+//                 for content in contents {
+//                     if content.content_type == "output_text" {
+//                         if let Some(text) = content.text {
+//                             return Ok(text);
+//                         }
+//                     }
+//                 }
+//             }
+//         }
+//     }
+
+//     Err("回答テキストを取得できませんでした".to_string())
+// }
+
+async fn call_openai(app: &AppHandle, question: &str) -> Result<String, String> {
+    let store = StoreBuilder::new(app, "settings.json")
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let api_key = store
+        .get("api_key")
+        .and_then(|v| v.as_str().map(|s| s.to_string()))
+        .ok_or("APIキーが設定されていません")?;
 
     let client = reqwest::Client::new();
 
@@ -121,14 +215,14 @@ async fn call_openai(question: &str) -> Result<String, String> {
 
     if !response.status().is_success() {
         let status = response.status();
-        let text = response.text().await.unwrap_or_else(|_| "".to_string());
+        let text = response.text().await.unwrap_or_default();
         return Err(format!("OpenAI API エラー: {status} / {text}"));
     }
 
     let data: ResponsesApiResponse = response
         .json()
         .await
-        .map_err(|e| format!("OpenAI API レスポンス解析失敗: {e}"))?;
+        .map_err(|e| format!("レスポンス解析失敗: {e}"))?;
 
     for item in data.output {
         if item.item_type == "message" {
@@ -144,7 +238,7 @@ async fn call_openai(question: &str) -> Result<String, String> {
         }
     }
 
-    Err("回答テキストを取得できませんでした".to_string())
+    Err("回答取得失敗".to_string())
 }
 
 #[tauri::command]
@@ -164,7 +258,8 @@ async fn submit_question(
         return Err("質問を入力してください".to_string());
     }
 
-    let answer = call_openai(&question).await?;
+    // let answer = call_openai(&question).await?;
+    let answer = call_openai(&app, &question).await?;
 
     let conn = open_db(&app)?;
 
@@ -235,12 +330,16 @@ pub fn run() {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_store::Builder::default().build())
         .invoke_handler(tauri::generate_handler![
             get_history,
             submit_question,
             delete_history_item,
             clear_history,
-            export_history_csv
+            export_history_csv,
+            save_api_key,
+            get_api_key,
+            clear_api_key
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
